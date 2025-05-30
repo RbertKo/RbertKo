@@ -6,7 +6,7 @@
 
 > I don’t just write code — I make things work. Problem-solving is my mission.
 
-문제를 해결하고, 일이 돠도록 하는 것이 제 지향점이며 미션입니다.
+문제를 해결하고, 일이 되도록 하는 것이 제 지향점이며 미션입니다.
 
 엔지니어링은 저의 미션을 위한 도구입니다.
 
