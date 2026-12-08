@@ -12,10 +12,19 @@ REAL_CLAUDE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 REAL_CODEX="${CODEX_HOME:-$HOME/.codex}"
 REAL_AGENTS="$HOME/.agents"
 unset CLAUDE_CONFIG_DIR CODEX_HOME
+# 항목 이름·종류·링크 대상만 비교한다. 시각은 보지 않는다 — 다른 Claude 세션이 ~/.claude 와
+# synced/ 를 수시로 고쳐 `ls -la` 의 시각이 바뀌면 슬롯을 건드리지 않았는데도 실패했다(리뷰 3회차).
 snapshot() {
-  local d
+  local d e
   for d in "$REAL_CLAUDE/skills" "$REAL_CLAUDE/agents" "$REAL_AGENTS/skills" "$REAL_CODEX/agents"; do
-    printf '== %s\n' "$d"; ls -la "$d" 2>&1 || true
+    if [ -L "$d" ]; then printf '== %s (링크 → %s)\n' "$d" "$(readlink "$d")"; continue; fi
+    if [ ! -d "$d" ]; then printf '== %s (없음)\n' "$d"; continue; fi
+    printf '== %s\n' "$d"
+    for e in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+      if [ -L "$e" ]; then printf '%s -> %s\n' "${e##*/}" "$(readlink "$e")"
+      elif [ -d "$e" ]; then printf '%s/\n' "${e##*/}"
+      elif [ -e "$e" ]; then printf '%s\n' "${e##*/}"; fi
+    done
   done
 }
 BEFORE="$(snapshot)"
