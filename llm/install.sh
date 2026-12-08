@@ -31,6 +31,8 @@ AGENTS_DIR="$HOME/.agents"
 NL=$'\n'
 CONFLICTS=0
 ERRORS=0
+# 링크가 가리킬 원본. 보통은 이 디렉터리다. worktree 미리보기에서만 메인 체크아웃으로 바꾼다(아래).
+DEPLOY_DIR="$LLM_DIR"
 
 say() { printf '%s\n' "$*"; }
 act() { [ "$DRY_RUN" = 1 ] || "$@"; }
@@ -53,7 +55,10 @@ if [ -n "$GIT_DIRS" ]; then
     main_dir="$(git -C "$LLM_DIR" worktree list --porcelain | sed -n '1s/^worktree //p')"
     prefix="$(git -C "$LLM_DIR" rev-parse --show-prefix)"
     if [ "$DRY_RUN" = 1 ]; then
-      say "  (worktree 미리보기 — 아래 경로는 worktree 기준이고, 실제 배포는 메인 체크아웃에서 합니다)"
+      # 실제 배포는 메인 체크아웃에서 하고 링크도 그쪽을 가리킨다. 미리보기도 그 기준으로 판정해야
+      # 이미 건 내 링크를 남의 것(충돌)으로 보지 않는다. 이름 목록은 이 worktree 의 내용을 쓴다.
+      DEPLOY_DIR="$(cd -P "$main_dir/${prefix%/}" 2>/dev/null && pwd -P)" || DEPLOY_DIR="$LLM_DIR"
+      say "  (worktree 미리보기 — 이 worktree 의 내용을 메인 체크아웃($DEPLOY_DIR)에서 배포한다고 보고 판정합니다)"
       say ""
     else
       say "✘ worktree 에서는 실제로 배포하지 않습니다 — worktree 를 지우면 링크가 모두 끊깁니다."
@@ -151,16 +156,22 @@ arr { if (index($0, "]")) arr = 0; next }
     rest = substr(v, 2); e = index(rest, c); s = e ? substr(rest, 1, e - 1) : rest
     print "val " k " " (s ~ /[^ \t]/ ? "y" : "n")
     if (k == "name") print "name " s
+    if (k == "sandbox_mode" || k == "approval_policy") print "enum " k " " s
     next
   }
+  if (k == "sandbox_mode" || k == "approval_policy") print "enum " k " " v
   if (c == "[" && !index(v, "]")) arr = 1
   print "val " k " y"
 }
 AWK
 
-# Codex 가 아는 role 키는 이 10개뿐이다. 하나라도 모르는 키(Claude 식 tools·color 등)가 있으면
-# role 을 통째로 조용히 버린다(실측).
-TOML_KEYS=" name description developer_instructions model model_reasoning_effort model_reasoning_summary model_verbosity personality service_tier nickname_candidates "
+# Codex 는 모르는 키(Claude 식 tools·color 등)가 하나라도 있으면 role 을 통째로 조용히 버린다(실측).
+# 그래서 실측으로 받는다고 확인한 키만 허용한다. 다른 Codex 설정 키가 필요하면 codex debug prompt-input
+# 의 'Available roles' 로 받는지 확인한 뒤 여기에 더한다.
+TOML_KEYS=" name description developer_instructions model model_reasoning_effort model_reasoning_summary model_verbosity personality service_tier nickname_candidates sandbox_mode approval_policy "
+# 이 둘은 값이 틀려도 role 을 조용히 버린다(실측: codex-cli 0.174.0). 받는 값만 허용한다.
+SANDBOX_VALUES=" read-only workspace-write danger-full-access "
+APPROVAL_VALUES=" untrusted on-failure on-request never "
 
 check_toml() {
   local file="$1" want="$2" line have=" " named=0 req
@@ -169,7 +180,11 @@ check_toml() {
       table) fail "$file" "[테이블] — 이 검사가 안쪽을 읽지 못한다. 최상위 key = 값 만 쓴다" ;;
       bad\ *) fail "$file" "${line#bad }번째 줄을 읽지 못함 — 최상위 key = 값 으로 쓴다" ;;
       key\ *) case "$TOML_KEYS" in *" ${line#key } "*) ;;
-                *) fail "$file" "허용 밖 키 '${line#key }' — Codex 가 role 을 통째로 조용히 버린다(실측)" ;; esac ;;
+                *) fail "$file" "허용 밖 키 '${line#key }' — Codex 가 모르는 키면 role 을 통째로 조용히 버린다(실측). 받는 키로 확인했으면 install.sh 의 TOML_KEYS 에 더한다" ;; esac ;;
+      enum\ sandbox_mode\ *) case "$SANDBOX_VALUES" in *" ${line#enum sandbox_mode } "*) ;;
+                *) fail "$file" "sandbox_mode 값 '${line#enum sandbox_mode }' — Codex 는 read-only·workspace-write·danger-full-access 밖이면 role 을 버린다(실측)" ;; esac ;;
+      enum\ approval_policy\ *) case "$APPROVAL_VALUES" in *" ${line#enum approval_policy } "*) ;;
+                *) fail "$file" "approval_policy 값 '${line#enum approval_policy }' — Codex 는 untrusted·on-failure·on-request·never 밖이면 role 을 버린다(실측)" ;; esac ;;
       val\ *\ y) req="${line#val }"; have="$have${req% y} " ;;
       name\ *) named=1
                [ "${line#name }" = "$want" ] || fail "$file" "name '${line#name }' 이 '$want' 와 다름 — 이름이 곧 호출명이다" ;;
@@ -263,14 +278,18 @@ link_set() {
   return 0
 }
 
-link_set "스킬 → Claude"      "$LLM_DIR/skills" "$CLAUDE_DIR/skills" "$SKILLS"
-link_set "스킬 → Codex"       "$LLM_DIR/skills" "$AGENTS_DIR/skills" "$SKILLS"
-link_set "에이전트 → Claude"  "$LLM_DIR/agents" "$CLAUDE_DIR/agents" "$CLAUDE_AGENTS"
-link_set "에이전트 → Codex"   "$LLM_DIR/agents" "$CODEX_DIR/agents"  "$CODEX_AGENTS"
+link_set "스킬 → Claude"      "$DEPLOY_DIR/skills" "$CLAUDE_DIR/skills" "$SKILLS"
+link_set "스킬 → Codex"       "$DEPLOY_DIR/skills" "$AGENTS_DIR/skills" "$SKILLS"
+link_set "에이전트 → Claude"  "$DEPLOY_DIR/agents" "$CLAUDE_DIR/agents" "$CLAUDE_AGENTS"
+link_set "에이전트 → Codex"   "$DEPLOY_DIR/agents" "$CODEX_DIR/agents"  "$CODEX_AGENTS"
 
 say ""
 if [ "$CONFLICTS" -gt 0 ]; then
-  say "충돌 ${CONFLICTS}건 — 위 '충돌' 줄을 확인하세요. 남의 항목은 건드리지 않았고 나머지는 반영했습니다."
+  if [ "$DRY_RUN" = 1 ]; then
+    say "충돌 ${CONFLICTS}건 — 위 '충돌' 줄을 확인하세요. 실제로 돌리면 남의 항목은 건드리지 않고 나머지만 반영합니다."
+  else
+    say "충돌 ${CONFLICTS}건 — 위 '충돌' 줄을 확인하세요. 남의 항목은 건드리지 않았고 나머지는 반영했습니다."
+  fi
   say "(보통 우리 쪽 이름을 바꿉니다. 남의 항목이 필요 없으면 직접 치운 뒤 다시 실행합니다.)"
   exit 3
 fi

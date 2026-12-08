@@ -145,7 +145,7 @@ check "다른 슬롯은 반영" linked "$AS/alpha" "$REPO/llm/skills/alpha"
 
 section "원본에서 빠진 우리 링크만 지운다"
 new_home; slots; mkdir -p "$AS"
-ln -s "$TMP/org/ws-task-x" "$AS/ws-task-x"          # 남의 링크(끊김)
+ln -s "$TMP/org/org-skill" "$AS/org-skill"          # 남의 링크(끊김)
 ln -s "$TMP/other/alpha" "$AS/foreign-live"; mkdir -p "$TMP/other/alpha"  # 남의 링크(살아 있음)
 mk_skill omega; run --
 check "omega 배포" linked "$CS/omega" "$REPO/llm/skills/omega"
@@ -154,7 +154,7 @@ check "exit 0" rc_is 0
 check "Claude 쪽 omega 정리" absent "$CS/omega"
 check "Codex 쪽 omega 정리" absent "$AS/omega"
 check "정리 보고" says "정리: omega"
-check "남의 끊긴 링크는 그대로" [ -L "$AS/ws-task-x" ]
+check "남의 끊긴 링크는 그대로" [ -L "$AS/org-skill" ]
 check "남의 살아 있는 링크는 그대로" linked "$AS/foreign-live" "$TMP/other/alpha"
 check "남은 자산은 그대로" linked "$CS/alpha" "$REPO/llm/skills/alpha"
 
@@ -193,6 +193,15 @@ run_in "$WT" -- --dry-run
 check "dry-run 은 exit 0" rc_is 0
 check "dry-run 도 홈을 비워 둔다" empty_dir "$FAKE"
 check "worktree 미리보기라고 밝힌다" says "worktree 미리보기"
+# 첫 배포 뒤의 평상 상태: 링크는 메인을 가리킨다. 미리보기가 그것을 내 링크로 봐야 한다.
+new_home; slots; run --
+rm "$WT/llm/agents/gamma.md"
+run_in "$WT" -- --dry-run
+check "배포 뒤 worktree dry-run exit 0" rc_is 0
+check "메인을 가리키는 내 링크는 그대로" says "그대로: alpha"
+check "worktree 에서 지운 자산은 정리 예정" says "정리: gamma.md"
+check "충돌로 보지 않는다" sh -c '! printf "%s" "$1" | grep -q "충돌"' _ "$OUT"
+check "dry-run 이라 링크는 그대로" linked "$CA/gamma.md" "$REPO/llm/agents/gamma.md"
 
 section "git 저장소가 아닌 사본에서도 배포한다"
 COPY="$TMP/copy$N"; mkdir -p "$COPY"; cp -R "$REPO/llm" "$COPY/llm"
@@ -222,6 +231,10 @@ fresh; skill_md bad '---\nname: bad\ndescription: x\n';                     expe
 fresh; skill_md bad '\357\273\277---\nname: bad\ndescription: x\n---\n';    expect_reject "BOM" "BOM"
 fresh; skill_md Bad '---\nname: Bad\ndescription: x\n---\n';                expect_reject "대문자 이름" "소문자·숫자·하이픈"
 fresh; skill_md a--b '---\nname: a--b\ndescription: x\n---\n';              expect_reject "연속 하이픈" "소문자·숫자·하이픈"
+fresh; skill_md -lead '---\nname: -lead\ndescription: x\n---\n';            expect_reject "앞 하이픈" "소문자·숫자·하이픈"
+fresh; skill_md trail- '---\nname: trail-\ndescription: x\n---\n';          expect_reject "뒤 하이픈" "소문자·숫자·하이픈"
+L65=$(printf 'a%.0s' $(seq 65)); fresh; skill_md "$L65" "---\nname: $L65\ndescription: x\n---\n"; expect_reject "65자" "64자 이하"
+fresh; skill_md noname '---\ndescription: x\n---\n';                        expect_reject "name 없음" "name 없음"
 fresh; mkdir -p "$REPO/llm/skills/nofile";                                  expect_reject "SKILL.md 없음" "SKILL.md 없음"
 fresh; echo x > "$REPO/llm/skills/stray.md";                                expect_reject "skills/ 의 파일" "스킬 디렉터리(실체)만"
 fresh; mkdir -p "$TMP/ext$N"; ln -s "$TMP/ext$N" "$REPO/llm/skills/linked"; expect_reject "skills/ 의 링크" "스킬 디렉터리(실체)만"
@@ -240,7 +253,13 @@ fresh; agent x.toml '"name" = "x"\n';                                        exp
 fresh; agent x.yaml 'name: x\n';                                             expect_reject "다른 확장자" ".md(Claude)·.toml(Codex) 만"
 fresh; mkdir -p "$REPO/llm/agents/sub";                                      expect_reject "하위 디렉터리" "파일(실체)만"
 
+fresh; agent x.toml 'name = "x"\ndescription = "d"\ndeveloper_instructions = "p"\nsandbox_mode = "readonly"\n'; expect_reject "sandbox_mode 값" "sandbox_mode 값 'readonly'"
+fresh; agent x.toml 'name = "x"\ndescription = "d"\ndeveloper_instructions = "p"\napproval_policy = "always"\n'; expect_reject "approval_policy 값" "approval_policy 값 'always'"
+
 section "통과해야 하는 형식"
+fresh; agent ro.toml 'name = "ro"\ndescription = "d"\ndeveloper_instructions = "p"\nsandbox_mode = "read-only"\napproval_policy = "never"\n'
+new_home; run --
+check "sandbox_mode·approval_policy(받는 값): exit 0" rc_is 0
 fresh; agent ok.toml "name = 'ok'\ndescription = '''여러\n줄'''\ndeveloper_instructions = '''\n본문\n'''\nmodel_reasoning_effort = \"high\"\n# 주석\n"
 new_home; run --
 check "작은따옴표·여러 줄 문자열·주석: exit 0" rc_is 0

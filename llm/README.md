@@ -1,7 +1,7 @@
 # llm/ — Claude Code·Codex 개인 자산
 
 어느 회사·조직에 속하든 따라오는 **개인** 스킬·에이전트·플러그인을 여기서 관리한다.
-회사용 설정(전역 CLAUDE.md·settings.json·회사 스킬)은 just-like-claude(curatingram 조직)가 맡는다.
+회사용 설정(전역 CLAUDE.md·settings.json·회사 업무용 스킬)은 별도의 회사 설정 저장소 just-like-claude 가 맡는다.
 
 > 이 저장소는 **공개**다. 회사·고객 정보, 시크릿, 내부 URL 을 넣지 않는다.
 
@@ -44,7 +44,8 @@ llm/install.sh
 ```
 
 - 링크라서 내용 수정은 pull 만으로 바로 반영된다. 추가·삭제·이름 변경 뒤에는 다시 실행한다.
-- worktree 에서는 실제 배포가 막힌다(exit 4). worktree 를 지우면 링크가 끊기기 때문이다. dry-run 은 된다.
+- worktree 에서는 실제 배포가 막힌다(exit 4). worktree 를 지우면 링크가 끊기기 때문이다. dry-run 은 된다 —
+  worktree 의 내용을 메인 체크아웃에서 배포한다고 보고 판정하므로, 메인을 가리키는 내 링크는 '그대로'로 나온다.
 
 | exit | 뜻 |
 | --- | --- |
@@ -69,11 +70,14 @@ Codex 는 형식이 틀린 자산을 **경고 없이 뺀다**(실측). 그래서
 | --- | --- | --- |
 | 이름 | 소문자·숫자·하이픈 밖, 앞뒤·연속 하이픈, 64자 초과 | 호출명이 된다 |
 | `SKILL.md` · 에이전트 `.md` | frontmatter 없음·안 닫힘, UTF-8 BOM, `name` ≠ 디렉터리·파일 이름, `description` 없음·빔 | BOM 이 있으면 Codex 가 스킬을 뺀다. description 이 비면 런타임이 뺀다(실측) |
-| 에이전트 `.toml` | 허용 키 밖의 키, `[테이블]`, `name`·`description`·`developer_instructions` 없음·빔, `name` ≠ 파일 이름 | Codex 는 모르는 키가 하나라도 있으면 role 을 통째로 버린다(실측) |
+| 에이전트 `.toml` | 허용 목록 밖의 키, `sandbox_mode`·`approval_policy` 의 받지 않는 값, `[테이블]`, `name`·`description`·`developer_instructions` 없음·빔, `name` ≠ 파일 이름 | Codex 는 모르는 키가 하나라도 있거나 두 설정 키의 값이 틀리면 role 을 통째로 조용히 버린다(실측) |
 | 디렉터리 | `skills/` 의 파일·링크, `agents/` 의 하위 디렉터리·링크·다른 확장자 | Codex 는 `agents/` 하위까지 읽는다 |
 
-`.toml` 허용 키: `name` · `description` · `developer_instructions` · `model` · `model_reasoning_effort` ·
-`model_reasoning_summary` · `model_verbosity` · `personality` · `service_tier` · `nickname_candidates`.
+`.toml` 허용 키는 Codex 가 받는다고 실측으로 확인한 것만이다: `name` · `description` · `developer_instructions` ·
+`model` · `model_reasoning_effort` · `model_reasoning_summary` · `model_verbosity` · `personality` · `service_tier` ·
+`nickname_candidates` · `sandbox_mode`(`read-only`·`workspace-write`·`danger-full-access`) ·
+`approval_policy`(`untrusted`·`on-failure`·`on-request`·`never`). 다른 Codex 설정 키가 필요하면
+`codex debug prompt-input` 의 'Available roles' 에 올라오는지 확인한 뒤 `install.sh` 의 `TOML_KEYS` 에 더한다.
 
 검사하지 않지만 알아둘 것:
 
@@ -85,10 +89,12 @@ Codex 는 형식이 틀린 자산을 **경고 없이 뺀다**(실측). 그래서
 
 ## just-like-claude 와 함께 쓰기
 
-같은 슬롯을 just-like-claude(회사 설정)와 조직 링크(`ws-task-*` 등)가 함께 쓴다. 두 install.sh 는 각자
+같은 슬롯을 just-like-claude(회사 설정)와 조직 저장소들이 건 링크가 함께 쓴다. 두 install.sh 는 각자
 자기 저장소를 가리키는 링크만 만지므로 서로의 링크를 지우지 않는다. just-like-claude 쪽은 우리 링크를
-'다른 출처'로 보고만 한다. 같은 이름을 두 곳에 두면 나중에 실행한 쪽이 충돌로 알려 준다 — 개인 자산은
-여기, 회사 자산은 just-like-claude 에 둔다.
+'다른 출처'로 보고만 한다. 같은 이름을 두 곳에 두면 나중에 실행한 쪽이 충돌로 알려 준다.
+
+나누는 기준: **개인 자산은 여기**, 회사 업무용은 just-like-claude 의 `home/skills`·`home/agents`(그쪽 규칙상
+`rk-` 접두어)에 둔다. 모든 세션이 읽는 전역 규칙(just-like-claude `home/CLAUDE.md`)도 이 기준을 따른다.
 
 ## 플러그인·sub repo — 첫 플러그인이 생길 때 정한다
 
