@@ -1,0 +1,10 @@
+# Codex 에이전트(role). Codex 는 모르는 키가 하나라도 있으면 role 을 통째로 조용히 버린다(실측).
+# 필수: name · description · developer_instructions
+# 선택: model · model_reasoning_effort · model_reasoning_summary · model_verbosity · personality ·
+#       service_tier · nickname_candidates · sandbox_mode · approval_policy
+# 읽기 전용 리뷰어라면: sandbox_mode = "read-only"
+name = "my-agent"
+description = "이 에이전트에게 맡길 일과 맡길 때를 한 줄로. 위임 판단의 근거다."
+developer_instructions = """
+이 에이전트의 역할, 일하는 방식, 돌려줄 결과를 적는다.
+"""
