@@ -20,6 +20,10 @@
 `~/.claude` 는 `CLAUDE_CONFIG_DIR`, `~/.codex` 는 `CODEX_HOME` 을 따른다.
 착지점은 Claude Code 2.1.339 · codex-cli 0.174.0 으로 실측했다.
 
+## 대화 스킬
+
+Claude Code에서는 `/yes-or-no`, Codex에서는 `$yes-or-no`로 시작한다. 말로는 “yes or no 모드 켜줘” 또는 “double check 모드 켜줘”라고 하면 된다. 배경을 설명하면 `네`, 맞는지 물으면 `네` 또는 `아니오`로 답한다. `그만`으로 끝내거나, 곧바로 다음 작업을 지시하면 된다.
+
 ## 추가하기
 
 ```bash
