@@ -55,7 +55,8 @@ if ! completed 2> /dev/null; then
   tail -n 20 "$out/stderr.log" >&2
   die "Codex 리뷰 실패(codex exit $rc). '버그 없음'으로 읽지 말 것" 1
 fi
-after="$(git -C "$root" rev-parse HEAD && changes)" || after="조회 실패"
+# HEAD 를 나중에 읽는다. 먼저 읽으면 두 조회 사이에 커밋된 변경을 놓친다.
+after="$(changes && git -C "$root" rev-parse HEAD)" || after="조회 실패"
 [ "$after" = "$head" ] ||
   printf 'codex-review: 리뷰 중에 작업 트리가 바뀌었거나 확인하지 못함. 일부 지적이 %s 와 다를 수 있음\n' "$head" >&2
 cat "$out/result.json"
