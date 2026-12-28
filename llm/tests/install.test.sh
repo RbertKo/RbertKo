@@ -2,6 +2,10 @@
 # llm/install.sh 테스트 — 가짜 HOME 과 임시 git 저장소에서만 돈다. 실제 홈은 건드리지 않고,
 # 마지막에 그것을 확인한다. macOS 기본 /bin/bash(3.2)로 돌린다: bash llm/tests/install.test.sh
 set -euo pipefail
+unset CDPATH   # 있으면 상대 경로 cd 가 경로를 출력해 아래 경로 계산이 깨진다
+# 훅 안에서 돌리면 GIT_DIR 가 상속된다. 지우지 않으면 임시 저장소의 커밋이 실제 저장소에 들어간다.
+GIT_VARS="$(git rev-parse --local-env-vars)"; unset $GIT_VARS   # 대입을 나눠야 조회 실패에서 멈춘다
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1   # 사용자의 전역 훅·커밋 서명이 끼어들지 않게
 
 HERE="$(cd -P "$(dirname "$0")" && pwd -P)"
 INSTALL="$HERE/../install.sh"

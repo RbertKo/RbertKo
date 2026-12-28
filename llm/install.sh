@@ -13,6 +13,7 @@
 # 사용: llm/install.sh [--dry-run]
 # 종료: 0 성공 · 2 사용법 · 3 충돌(나머지는 반영함) · 4 worktree 에서 실제 배포 시도 · 5 검사 실패(아무것도 안 씀)
 set -euo pipefail
+unset CDPATH   # 있으면 상대 경로 cd 가 경로를 출력해 LLM_DIR 가 두 줄이 된다
 
 DRY_RUN=0
 for arg in "$@"; do
