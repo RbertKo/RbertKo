@@ -16,9 +16,14 @@
 | `templates/` | 새 자산의 출발점. 배포하지 않는다 | — |
 | `install.sh` | 위 링크를 건다 | — |
 | `tests/install.test.sh` | install.sh 테스트 (가짜 HOME 만 쓴다) | — |
+| `tests/codex-review.test.sh` | codex-review 스킬의 run.sh 테스트 (가짜 codex 만 쓴다) | — |
 
 `~/.claude` 는 `CLAUDE_CONFIG_DIR`, `~/.codex` 는 `CODEX_HOME` 을 따른다.
 착지점은 Claude Code 2.1.339 · codex-cli 0.174.0 으로 실측했다.
+
+## 리뷰 스킬
+
+Claude Code에서 `/codex-review` 또는 “codex한테 리뷰 맡겨”라고 하면 커밋된 변경의 정확성 리뷰를 Codex에 맡긴다. Codex에 넘어가는 문장은 `skills/codex-review/prompt.md`(고정)와 세션이 쓰는 브리프(변경마다)가 전부다. `run.sh`는 codex-cli 0.180.0으로 확인했다.
 
 ## 대화 스킬
 
@@ -126,4 +131,5 @@ Codex 는 형식이 틀린 자산을 **경고 없이 뺀다**(실측). 그래서
 
 ```bash
 bash llm/tests/install.test.sh   # macOS 기본 bash 3.2 로 돈다. 가짜 HOME 만 쓰고, 끝에 실제 홈이 그대로인지 본다
+bash llm/tests/codex-review.test.sh   # 가짜 codex 와 임시 저장소만 쓴다
 ```

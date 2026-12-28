@@ -21,5 +21,5 @@ GitHub 프로필 저장소이자 개인 범용 저장소다. **공개(PUBLIC)** 
 
 ## llm/
 
-- 바꾼 뒤 `bash llm/tests/install.test.sh` 가 전부 PASS 여야 한다.
+- 바꾼 뒤 `llm/tests/*.test.sh` 가 전부 PASS 여야 한다.
 - 실제 배포(`llm/install.sh`)는 머지 뒤 메인 체크아웃에서만 한다 — worktree 에서는 막힌다.
