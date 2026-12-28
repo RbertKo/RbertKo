@@ -5,6 +5,7 @@ set -euo pipefail
 unset CDPATH   # 있으면 상대 경로 cd 가 경로를 출력해 아래 경로 계산이 깨진다
 # 훅 안에서 돌리면 GIT_DIR 가 상속된다. 지우지 않으면 임시 저장소의 커밋이 실제 저장소에 들어간다.
 unset $(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1   # 사용자의 전역 훅·커밋 서명이 끼어들지 않게
 
 HERE="$(cd -P "$(dirname "$0")" && pwd -P)"
 SKILL="$(cd -P "$HERE/../skills/codex-review" && pwd -P)"
