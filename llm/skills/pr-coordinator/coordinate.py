@@ -24,7 +24,7 @@ LIST_LIMIT = 200
 MARK = "<!-- pr-coordinator:held"
 FAILED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
-LONG_LIVED = {"main", "master", "develop"}   # PR 의 head 여도 고치거나 지우지 않는다
+LONG_LIVED = {"main", "master", "develop"}
 VIEW = ("number,title,url,state,headRefName,headRefOid,baseRefName,isDraft,author,isCrossRepository,"
         "additions,deletions,statusCheckRollup")
 
@@ -138,8 +138,17 @@ def unlock():
 
 # ---------------------------------------------------------------- 조회
 
+def default_branch():
+    return gh_json("repo", "view", "--json", "defaultBranchRef")["defaultBranchRef"]["name"]
+
+
 def base_branch(given):
-    return given or gh_json("repo", "view", "--json", "defaultBranchRef")["defaultBranchRef"]["name"]
+    return given or default_branch()
+
+
+def long_lived(base_name):
+    """PR 의 head 여도 고치거나 지우지 않는 브랜치."""
+    return LONG_LIVED | {base_name, default_branch()}
 
 
 def fetch():
@@ -151,7 +160,7 @@ def has(sha):
 
 
 def check_name(c):
-    return c.get("name") or c.get("context") or "?"
+    return " / ".join(filter(None, [c.get("workflowName"), c.get("name") or c.get("context")]))
 
 
 def check_result(c):
@@ -159,11 +168,20 @@ def check_result(c):
 
 
 def latest(rollup):
-    """같은 검사를 다시 돌렸으면 마지막 것만 본다."""
-    runs = {}
+    """다시 돌린 검사는 마지막 것만 본다. 실패는 같은 실행을 다시 돌렸을 때만 지운다:
+    push 와 pull_request 처럼 따로 돈 실행의 성공이 다른 쪽의 실패를 가리면 안 된다."""
+    def run_id(c):
+        m = re.search(r"/runs/(\d+)", c.get("detailsUrl") or "")
+        return m and m.group(1)
+
+    def replaces(new, old):
+        return (check_name(new) == check_name(old) and check_result(new) not in ("SKIPPED", "NEUTRAL")
+                and (check_result(old) not in FAILED or (run_id(new) and run_id(new) == run_id(old))))
+
+    kept = []
     for c in sorted(rollup or [], key=lambda c: c.get("startedAt") or ""):
-        runs[(c.get("workflowName"), check_name(c))] = c
-    return list(runs.values())
+        kept = [k for k in kept if not replaces(c, k)] + [c]
+    return kept
 
 
 def checks(rollup):
@@ -188,12 +206,14 @@ def worktrees():
             path = line[9:]
         elif line.startswith("branch refs/heads/"):
             found[line[18:]] = (path, False)
-        elif line == "detached" and os.path.isdir(path):
-            for state in ("rebase-merge", "rebase-apply"):   # rebase 중에는 브랜치가 풀려 있다
-                name = git("-C", path, "rev-parse", "--path-format=absolute", "--git-path", state + "/head-name")
+        elif line == "detached" and os.path.exists(os.path.join(path, ".git")):
+            # rebase 중에는 브랜치가 풀려 있다. update-refs 는 함께 옮길 아래 브랜치들이다.
+            for state in ("rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs"):
+                name = git("-C", path, "rev-parse", "--path-format=absolute", "--git-path", state)
                 if os.path.exists(name):
                     with open(name, encoding="utf-8") as f:
-                        found[f.read().strip()[len("refs/heads/"):]] = (path, True)
+                        for ref in re.findall(r"^refs/heads/(.+)$", f.read(), re.M):
+                            found[ref] = (path, True)
     return found
 
 
@@ -210,7 +230,7 @@ def busy(branch, sha, trees, ours):
     why, (path, rebasing) = [], trees.get(branch, (None, False))
     if rebasing:
         why.append("rebase 중: " + path)
-    elif path and os.path.isdir(path):
+    elif path and os.path.exists(os.path.join(path, ".git")):
         if git("-C", path, "status", "--porcelain", "--untracked-files=normal"):
             why.append("커밋하지 않은 변경: " + path)
     if git_ok("show-ref", "--verify", "--quiet", "refs/heads/" + branch):
@@ -242,6 +262,11 @@ def numbered(path):
     return (folder, int(m.group(1))) if m and len(m.group(1)) != 8 else None
 
 
+def migration(path):
+    """003_a.up.sql 과 003_a.down.sql 은 한 마이그레이션이다."""
+    return re.sub(r"([._](up|down))?(\.\w+)?$", "", path, flags=re.I)
+
+
 def number_collisions(base, prs):
     """이름이 달라 git 은 충돌로 보지 않지만 번호가 같은 파일."""
     where = {}
@@ -256,7 +281,7 @@ def number_collisions(base, prs):
                 where.setdefault(numbered(path), {}).setdefault(path, set()).add("#%d" % pr["number"])
     return [{"number": n, "files": {p: sorted(w) for p, w in sorted(files.items())}}
             for (_, n), files in sorted(where.items())
-            if len(files) > 1 and set(files) != in_base.get((_, n))]
+            if len({migration(f) for f in files}) > 1 and set(files) != in_base.get((_, n))]
 
 
 def scan(given):
@@ -264,7 +289,7 @@ def scan(given):
     raw = gh_json("pr", "list", "--state", "open", "--limit", str(LIST_LIMIT), "--json", VIEW + ",comments")
     fetch()
     base = git("rev-parse", "refs/remotes/origin/%s^{commit}" % base_name)
-    trees, ours, keep = worktrees(), pushed_by_us(), LONG_LIVED | {base_name}
+    trees, ours, keep = worktrees(), pushed_by_us(), long_lived(base_name)
     branches = {p["headRefName"]: p["number"] for p in raw if p["headRefName"] not in keep}
     prs, skipped = [], []
     for p in sorted(raw, key=lambda p: p["number"]):
@@ -279,6 +304,8 @@ def scan(given):
         sha = p["headRefOid"]
         if not has(sha):
             raise Stop("#%d 가 스캔 중에 바뀜. 다시 실행한다" % p["number"], 1)
+        if len(p.get("comments") or []) >= 100:   # 목록은 오래된 것부터 100개만 준다
+            p["comments"] = gh_json("pr", "view", str(p["number"]), "--json", "comments")["comments"]
         on_base = p["baseRefName"] == base_name
         if not on_base and p["baseRefName"] not in branches:
             skipped.append(dict(entry, why="base 가 %s" % p["baseRefName"]))
@@ -286,7 +313,8 @@ def scan(given):
         prs.append(dict(entry, url=p["url"], branch=p["headRefName"], sha=sha, draft=p["isDraft"],
                         stacked_on=None if on_base else branches[p["baseRefName"]],
                         additions=p["additions"], deletions=p["deletions"], checks=checks(p["statusCheckRollup"]),
-                        check_results={check_name(c): check_result(c) or "대기" for c in latest(p["statusCheckRollup"])},
+                        check_results=["%s: %s" % (check_name(c), check_result(c) or "대기")
+                                       for c in latest(p["statusCheckRollup"])],
                         up_to_date=git_ok("merge-base", "--is-ancestor", base, sha),
                         conflicts_with_base=merge_conflicts(base, sha),
                         busy=busy(p["headRefName"], sha, trees, ours), held=held(p.get("comments"), login, sha)))
@@ -312,7 +340,7 @@ def view(number, base_name, login, merged_sha=None):
         raise Stop("#%d 는 열려 있지 않음: %s" % (number, p["state"]))
     if p["isCrossRepository"] or author != login:
         raise Stop("#%d 는 fork 이거나 다른 사람(%s)의 PR" % (number, author))
-    if p["headRefName"] in LONG_LIVED | {base_name}:
+    if p["headRefName"] in long_lived(base_name):
         raise Stop("#%d 의 브랜치 %s 는 오래 쓰는 브랜치라 다루지 않음" % (number, p["headRefName"]))
     return p
 
@@ -365,8 +393,6 @@ def hold(number, reason_file, given):
 def ready(number, p, sha, base_name, has_note):
     """머지해도 되는 상태가 아니면 멈춘다."""
     base = git("rev-parse", "refs/remotes/origin/" + base_name)
-    if p["baseRefName"] != base_name:
-        raise Stop("#%d 의 base 가 %s 가 아니라 %s" % (number, base_name, p["baseRefName"]))
     if p["isDraft"]:
         raise Stop("#%d 는 draft" % number)
     if p["headRefOid"] != sha:
@@ -385,6 +411,8 @@ def merge(number, sha, local_checks, given):
     base_name = base_branch(given)
     note = read_text(local_checks) if local_checks else None
     p = view(number, base_name, me(), merged_sha=sha)
+    if p["baseRefName"] != base_name:
+        raise Stop("#%d 의 base 가 %s 가 아니라 %s" % (number, base_name, p["baseRefName"]))
     fetch()
     if p["state"] == "OPEN":   # 아니면 지난번에 머지만 되고 끊긴 것이다. 뒤처리를 이어서 한다.
         ready(number, p, sha, base_name, bool(note))
@@ -413,11 +441,16 @@ def merge(number, sha, local_checks, given):
 
     def clean_branch():
         branch = p["headRefName"]
+        # staging 처럼 이름으로는 알 수 없는 오래 쓰는 브랜치. 다른 PR 을 받은 적이 있으면 건드리지 않는다.
+        if gh_json("pr", "list", "--state", "merged", "--base", branch, "--limit", "1", "--json", "number"):
+            print("브랜치 %s 는 다른 PR 을 머지받은 적이 있어 남김. 그 위의 PR 도 base 를 바꾸지 않음" % branch)
+            return
         for child in gh_json("pr", "list", "--state", "open", "--base", branch, "--json", "number"):
             run("gh", "pr", "edit", str(child["number"]), "--base", base_name)
             print("#%d 의 base 를 %s 로 바꿈" % (child["number"], base_name))
         # 브랜치를 지우면 같은 브랜치로 연 다른 PR 이 닫힌다.
-        others = gh_json("pr", "list", "--state", "open", "--head", branch, "--json", "number")
+        others = [o for o in gh_json("pr", "list", "--state", "open", "--head", branch,
+                                     "--json", "number,isCrossRepository") if not o["isCrossRepository"]]
         if others:
             print("브랜치 %s 는 #%d 도 써서 남김" % (branch, others[0]["number"]))
         # 저장소 설정이 이미 지웠을 수 있다. 머지 뒤에 새 커밋이 올라왔으면 지우지 않는다.
@@ -425,9 +458,15 @@ def merge(number, sha, local_checks, given):
             git("push", "--quiet", "--force-with-lease=refs/heads/%s:%s" % (branch, sha),
                 "origin", ":refs/heads/" + branch)
 
+    def leave_note():
+        first = "CI 대신 직접 돌린 검사 (`%s`)" % sha
+        old = gh_json("pr", "view", str(number), "--json", "comments")["comments"]
+        if not any((c.get("body") or "").startswith(first) for c in old):
+            comment(number, "%s\n\n%s\n" % (first, note))
+
     step("머지 결과 확인", same_tree)
     if note:
-        step("검사 결과 코멘트", lambda: comment(number, "CI 대신 직접 돌린 검사 (`%s`)\n\n%s\n" % (sha, note)))
+        step("검사 결과 코멘트", leave_note)
     step("브랜치 정리", clean_branch)
     if problems:
         raise Stop("\n".join(problems), 3)

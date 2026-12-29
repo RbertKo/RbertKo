@@ -76,9 +76,19 @@ run -- scan
 check "fork 와 남의 PR 은 뺀다" json '[.skipped[].number]' '[1,2]'
 check "취소는 통과가 아니고 하나라도 실패면 실패다" json '[.prs[]|[.draft,.checks]]' '[[true,"passed"],[false,"pending"],[false,"failed"]]'
 
-patch '.[0].statusCheckRollup=[{name:"t",conclusion:"SUCCESS",startedAt:"2"},{name:"t",conclusion:"FAILURE",startedAt:"1"}] | .[1].statusCheckRollup=[{name:"t",conclusion:"SKIPPED"}] | .[0].isCrossRepository=false | del(.[1].author)'
+fresh
+patch '.[0].statusCheckRollup=[{name:"t",conclusion:"SUCCESS",startedAt:"2",detailsUrl:"x/runs/7/job/2"},{name:"t",conclusion:"FAILURE",startedAt:"1",detailsUrl:"x/runs/7/job/1"}]
+ | .[1].statusCheckRollup=[{name:"t",conclusion:"SUCCESS",startedAt:"2",detailsUrl:"x/runs/8/job/2"},{name:"t",conclusion:"FAILURE",startedAt:"1",detailsUrl:"x/runs/7/job/1"}]
+ | .[2].statusCheckRollup=[{name:"t",conclusion:"SKIPPED"}]
+ | .[3].statusCheckRollup=[{name:"t",conclusion:"SUCCESS",startedAt:"2"},{name:"t",conclusion:"CANCELLED",startedAt:"1"}]'
 run -- scan
-check "다시 돌린 검사는 마지막 것만 보고, 전부 건너뛰면 통과가 아니다" json '[.prs[0,1]|[.checks,.check_results.t]]' '[["passed","SUCCESS"],["pending","SKIPPED"]]'
+check "같은 실행의 재시도는 마지막 것만, 따로 돈 실행의 실패는 남기고, 전부 건너뛰면 통과가 아니다" json '[.prs[0,1,2,3].checks]' '["passed","failed","pending","passed"]'
+patch '.[0].statusCheckRollup=[{workflowName:"api",name:"b",conclusion:"FAILURE"},{workflowName:"web",name:"b",conclusion:"SUCCESS"}]'
+run -- scan
+check "워크플로가 다르면 따로 보여 준다" json '.prs[0].check_results' '["api / b: FAILURE","web / b: SUCCESS"]'
+fresh; branch f1 origin/f1 db/003_a.up.sql 'u\n'; branch f1 origin/f1 db/003_a.down.sql 'd\n'; g switch -q --detach origin/main
+run -- scan
+check "up/down 짝은 겹침이 아니다" json '[.number_collisions[].number]' '[2]'
 fresh; branch f1 origin/f1 db/001_z.sql 'z\n'; g switch -q --detach origin/main
 DIR="$REPO/db"; run -- scan; DIR=""
 check "하위 디렉터리에서도 main 과의 번호 겹침을 본다" json '.number_collisions[0].files' '{"db/001_init.sql":["base"],"db/001_z.sql":["#1"]}'
@@ -99,6 +109,12 @@ fresh; branch main origin/main a '1\ntwo\nthree\n'; g worktree prune; rm -rf "$T
 g worktree add -q -b f1 "$TMP/w4" origin/f1; git -C "$TMP/w4" rebase -q origin/main > /dev/null 2>&1 || true
 g switch -q --detach origin/main; run -- scan
 check "rebase 중인 worktree" json '[.prs[0].busy[]|startswith("rebase 중")]' '[true]'
+
+fresh; branch main origin/main b 'main\n'; g worktree prune; rm -rf "$TMP/w5"; g branch -q f3 origin/f3
+g worktree add -q -b f5 "$TMP/w5" origin/f5; git -C "$TMP/w5" rebase -q --update-refs origin/main > /dev/null 2>&1 || true
+g switch -q --detach origin/main; run -- scan
+check "함께 옮겨지는 아래 브랜치" json '[.prs[2,4].busy[]|startswith("rebase 중")]' '[true,true]'
+rm "$TMP/w5/.git"; run -- scan;            check "망가진 worktree 가 있어도 스캔한다" rc_is 0
 
 echo "· 잠금"
 fresh
@@ -167,6 +183,20 @@ run -- merge 1 --sha "$(origin_sha f1)";   check "같은 브랜치의 다른 PR"
 check "그 PR 이 닫히지 않게 브랜치를 남긴다" test -n "$(origin_sha f1)"
 fresh; run -- lock; g push -q origin origin/f1:refs/heads/develop; patch '.[0].headRefName="develop"'
 run -- merge 1 --sha "$(origin_sha develop)"; check "develop 은 머지하고 지우지 않는다" refused "오래 쓰는 브랜치"
+
+fresh; run -- lock; patch '.[0].baseRefName="f3"'
+run -- merge 5 --sha "$(origin_sha f5)";   check "통합 브랜치가 아닌 PR" rc_is 2
+patch '.[4].state="MERGED" | .[4].headRefOid="'"$(origin_sha f5)"'" | .[4].mergeCommit={oid:"x"}'
+run -- merge 5 --sha "$(origin_sha f5)";   check "다른 브랜치로 머지된 PR 은 이어서 정리하지 않는다" rc_is 2
+fresh; run -- lock; patch '. + [{number:9,title:"t",state:"MERGED",headRefName:"x",headRefOid:"x",baseRefName:"f3"}]'
+run -- merge 3 --sha "$(origin_sha f3)";   check "다른 PR 을 머지받은 브랜치" rc_is 0
+check "지우지 않는다" test -n "$(origin_sha f3)"
+check "그 위의 PR 도 그대로 둔다" test "$(jq -r '.[4].baseRefName' "$FAKE_GH/prs.json")" = f3
+fresh; run -- lock; S1="$(origin_sha f1)"; patch '. + [.[0] | .number=6 | .isCrossRepository=true]'
+for i in 1 2; do run FAKE_AFTER_MERGE="git -C $ORIGIN update-ref refs/heads/f1 refs/heads/f4" -- merge 1 --sha "$S1" --local-checks "$TMP/note"; done
+check "이어서 불러도 검사 코멘트는 하나다" test "$(jq '.[0].comments|length' "$FAKE_GH/prs.json")" = 1
+g push -q -f origin "$S1:refs/heads/f1"; run -- merge 1 --sha "$S1"
+check "fork 의 같은 이름 브랜치는 상관없다" test -z "$(origin_sha f1)"
 
 echo "· push · hold"
 fresh
