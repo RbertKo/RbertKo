@@ -17,6 +17,7 @@
 | `install.sh` | 위 링크를 건다 | — |
 | `tests/install.test.sh` | install.sh 테스트 (가짜 HOME 만 쓴다) | — |
 | `tests/codex-review.test.sh` | codex-review 스킬의 run.sh 테스트 (가짜 codex 만 쓴다) | — |
+| `tests/pr-coordinator.test.sh` | pr-coordinator 스킬의 coordinate.py 테스트 (`tests/fake-gh.py` 만 쓴다) | — |
 
 `~/.claude` 는 `CLAUDE_CONFIG_DIR`, `~/.codex` 는 `CODEX_HOME` 을 따른다.
 착지점은 Claude Code 2.1.339 · codex-cli 0.174.0 으로 실측했다.
@@ -24,6 +25,21 @@
 ## 리뷰 스킬
 
 Claude Code에서 `/codex-review` 또는 “codex한테 리뷰 맡겨”라고 하면 커밋된 변경의 정확성 리뷰를 Codex에 맡긴다. Codex에 넘어가는 문장은 `skills/codex-review/prompt.md`(고정)와 세션이 쓰는 브리프(변경마다)가 전부다. `run.sh`는 codex-cli 0.180.0으로 확인했다.
+
+## PR 조율 스킬
+
+여러 세션이 올린 PR의 충돌을 풀고 순서대로 머지한다. **켜는 것이 머지와 충돌 해결을 맡기는 지시**이므로, 처음 쓰는 저장소에서는 미리보기부터 한다. 조율할 저장소에서 Claude Code를 열고 입력한다.
+
+| 하고 싶은 것 | 입력 |
+| --- | --- |
+| 순서와 판단만 보기 | `/pr-coordinator 미리보기` |
+| 지금 열린 PR을 끝까지 처리 | `/goal pr-coordinator 스킬로 열린 PR을 조율해. 지금 처리할 수 있는 PR이 없고 열린 PR 전부의 결과와 이유가 표로 나왔으면 완료야. 보류, 작업 중, 다른 세션이 조율 중인 경우도 완료로 쳐.` |
+| 새 PR까지 계속 받기 | `/loop 30m /pr-coordinator` |
+
+- 통합 브랜치의 동작을 지키고, 스택·구조를 바꾸는 PR을 먼저 머지한 뒤 나머지를 새 구조로 옮긴다. 사용자가 정해야 하는 PR은 이유를 코멘트로 남기고 건너뛴다.
+- 답은 그 대화나 PR 코멘트에 "사용자 결정: …"으로 적고 다시 켜면 된다.
+- 본인이 올린 같은 저장소의 PR만 다룬다. 저장소마다 한 세션만 돌고, 이 잠금은 같은 컴퓨터 안에서만 통한다.
+- `git` 2.38 이상, `gh`, `python3`가 필요하다. Codex에서는 `$pr-coordinator`로 부르고, 샌드박스가 `ps`와 네트워크를 막으므로 샌드박스 밖 실행을 허용해야 한다.
 
 ## 대화 스킬
 
@@ -132,4 +148,5 @@ Codex 는 형식이 틀린 자산을 **경고 없이 뺀다**(실측). 그래서
 ```bash
 bash llm/tests/install.test.sh   # macOS 기본 bash 3.2 로 돈다. 가짜 HOME 만 쓰고, 끝에 실제 홈이 그대로인지 본다
 bash llm/tests/codex-review.test.sh   # 가짜 codex 와 임시 저장소만 쓴다
+bash llm/tests/pr-coordinator.test.sh   # 가짜 gh 와 임시 저장소만 쓴다
 ```
