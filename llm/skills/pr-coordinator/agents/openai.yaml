@@ -1,0 +1,3 @@
+# 머지 권한이 걸린 스킬이다. Codex 가 스스로 부르지 않고, 사용자가 $pr-coordinator 로 부를 때만 돈다.
+policy:
+  allow_implicit_invocation: false
